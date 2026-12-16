@@ -14,7 +14,7 @@ func TestGetInternalFanSpeed(t *testing.T) {
 	ctx := context.Background()
 	fan, err := newFan(nil, "", "", true)
 	assert.NoError(t, err)
-	defer fan.Close()
+	defer fan.Close(ctx)
 	assert.NotNil(t, fan)
 	assert.NotNil(t, fan.internalFan)
 	speed, err := fan.GetSpeed(ctx)
@@ -27,7 +27,7 @@ func TestSetInternalFanSpeed(t *testing.T) {
 	ctx := context.Background()
 	fan, err := newFan(nil, "", "", true)
 	assert.NoError(t, err)
-	defer fan.Close()
+	defer fan.Close(ctx)
 	assert.NotNil(t, fan)
 	assert.NotNil(t, fan.internalFan)
 

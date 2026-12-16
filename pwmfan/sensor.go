@@ -88,6 +88,13 @@ func (c *Config) Reconfigure(ctx context.Context, deps resource.Dependencies, co
 	if err != nil {
 		return err
 	}
+	// Release the previous fan, so a changed fan_pin does not leave the old pin's PWM running.
+	// If the pin is unchanged, the worker started below sets the speed again right away.
+	if c.fan != nil {
+		if err := c.fan.Close(ctx); err != nil {
+			c.logger.Warnf("Error releasing previous fan: %s", err)
+		}
+	}
 	c.fan = fan
 
 	tempTable := make(map[float64]float64)
@@ -148,10 +155,20 @@ func (c *Config) Readings(ctx context.Context, extra map[string]any) (map[string
 
 func (c *Config) Close(ctx context.Context) error {
 	c.logger.Infof("Shutting down %s", PrettyName)
-	c.logger.Debugf("Notifying monitor to shut down")
-	c.worker.Stop()
-	c.logger.Info("Monitor shut down")
-	c.fan.Close()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Stop the worker before releasing the fan, so it cannot set the speed again afterwards.
+	if c.worker != nil {
+		c.logger.Debugf("Notifying monitor to shut down")
+		c.worker.Stop()
+		c.logger.Info("Monitor shut down")
+	}
+	if c.fan != nil {
+		if err := c.fan.Close(ctx); err != nil {
+			c.logger.Errorf("Error releasing fan: %s", err)
+			return err
+		}
+	}
 	return nil
 }
 
@@ -161,6 +178,9 @@ func (c *Config) Ready(ctx context.Context, extra map[string]any) (bool, error) 
 
 func (c *Config) startUpdating(ctx context.Context) {
 	seepTime := 100 * time.Millisecond
+	// Only send SetPWM when the desired speed changes; the temperature table is a step
+	// function, so most iterations would otherwise send the same value to the board again.
+	lastSpeed := -1.0
 	for {
 		select {
 		case <-ctx.Done():
@@ -184,11 +204,16 @@ func (c *Config) startUpdating(ctx context.Context) {
 				}
 			}
 
+			if desiredSpeed == lastSpeed {
+				break
+			}
 			c.logger.Debugf("Current temperature: %f, desired speed: %f", currentTemp, desiredSpeed)
 			err = c.fan.SetSpeed(ctx, desiredSpeed)
 			if err != nil {
 				c.logger.Errorf("Error setting fan speed: %s", err)
+				break
 			}
+			lastSpeed = desiredSpeed
 		}
 	}
 }

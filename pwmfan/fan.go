@@ -90,8 +90,18 @@ func (f *fan) GetSpeed(ctx context.Context) (float64, error) {
 	return f.pin.PWM(ctx, nil)
 }
 
-func (f *fan) Close() {
+// Close releases the fan. For a GPIO fan this sets the duty cycle to 0, which turns off the
+// PWM signal on the pin. Otherwise the board would keep driving the last duty cycle forever
+// after this component is gone, and on boards without hardware PWM for the pin that means a
+// software PWM loop that can use a whole CPU core.
+func (f *fan) Close(ctx context.Context) error {
 	if f.internalFan != nil {
-		f.internalFan.Close()
+		return f.internalFan.Close()
 	}
+	if f.pin != nil {
+		if err := f.pin.SetPWM(ctx, 0, nil); err != nil {
+			return fmt.Errorf("failed to stop PWM on fan pin: %w", err)
+		}
+	}
+	return nil
 }
